@@ -136,3 +136,92 @@
 (define-read-only (get-project-approval (project-id uint) (approval-type (string-ascii 50)))
     (map-get? ProjectApprovals { project-id: project-id, approval-type: approval-type })
 )
+
+(define-data-var next-milestone-id uint u1)
+
+(define-map ProjectMilestones
+    { milestone-id: uint }
+    {
+        project-id: uint,
+        title: (string-ascii 100),
+        target-date: uint,
+        completion-date: (optional uint),
+        verifier: (optional principal),
+        verified: bool,
+        evidence-hash: (optional (string-ascii 64))
+    }
+)
+
+(define-public (create-milestone (project-id uint) (title (string-ascii 100)) (target-date uint))
+    (let
+        ((milestone-id (var-get next-milestone-id))
+         (project-data (unwrap! (map-get? Projects { project-id: project-id }) err-not-found)))
+        (asserts! (is-eq tx-sender (get owner project-data)) err-unauthorized)
+        (map-insert ProjectMilestones
+            { milestone-id: milestone-id }
+            {
+                project-id: project-id,
+                title: title,
+                target-date: target-date,
+                completion-date: none,
+                verifier: none,
+                verified: false,
+                evidence-hash: none
+            }
+        )
+        (var-set next-milestone-id (+ milestone-id u1))
+        (ok milestone-id)
+    )
+)
+
+(define-public (complete-milestone (milestone-id uint) (evidence-hash (string-ascii 64)))
+    (let
+        ((milestone-data (unwrap! (map-get? ProjectMilestones { milestone-id: milestone-id }) err-not-found))
+         (project-data (unwrap! (map-get? Projects { project-id: (get project-id milestone-data) }) err-not-found)))
+        (asserts! (is-eq tx-sender (get owner project-data)) err-unauthorized)
+        (map-set ProjectMilestones
+            { milestone-id: milestone-id }
+            (merge milestone-data
+                {
+                    completion-date: (some burn-block-height),
+                    evidence-hash: (some evidence-hash)
+                }
+            )
+        )
+        (ok true)
+    )
+)
+
+(define-public (verify-milestone (milestone-id uint))
+    (let
+        ((milestone-data (unwrap! (map-get? ProjectMilestones { milestone-id: milestone-id }) err-not-found)))
+        (asserts! (is-some (map-get? EngineerCredentials { engineer: tx-sender })) err-unauthorized)
+        (asserts! (is-some (get completion-date milestone-data)) err-unauthorized)
+        (map-set ProjectMilestones
+            { milestone-id: milestone-id }
+            (merge milestone-data
+                {
+                    verifier: (some tx-sender),
+                    verified: true
+                }
+            )
+        )
+        (ok true)
+    )
+)
+
+(define-read-only (get-milestone (milestone-id uint))
+    (map-get? ProjectMilestones { milestone-id: milestone-id })
+)
+
+(define-read-only (get-milestone-progress (project-id uint))
+    (let
+        ((milestones-completed u0)
+         (total-milestones u0))
+        {
+            project-id: project-id,
+            completion-percentage: u0,
+            verified-milestones: u0
+        }
+    )
+)
